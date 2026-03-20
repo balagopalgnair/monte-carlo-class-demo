@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>VaR Teaching Lab</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3.0.1"></script>
+<style>
+body{font-family:Arial;margin:40px;background:#f5f7fb}
+h1{margin-bottom:10px}
+.panel{background:white;padding:25px;border-radius:10px;margin-bottom:25px;box-shadow:0 2px 8px rgba(0,0,0,0.08);max-width:900px}
+button{padding:10px 18px;border:none;border-radius:6px;background:#2563eb;color:white;font-size:15px;cursor:pointer}
+button:hover{background:#1e4fd6}
+select,input,textarea{margin:6px 0;padding:6px;font-size:14px}
+canvas{max-width:900px;margin-top:25px}
+textarea{width:600px;height:120px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+
+<h1>Value at Risk Teaching Lab</h1>
+
+<!-- PAGE 1 -->
+<div id="page1" class="panel">
+
+<h2>Select VaR Setup</h2>
+
+<label>VaR Method</label><br>
+<select id="method">
+<option value="historical">Historical Simulation</option>
+<option value="delta">Delta-Normal</option>
+<option value="montecarlo">Monte Carlo</option>
+</select>
+
+<br><br>
+
+<label>VaR Horizon</label><br>
+<select id="horizon">
+<option value="1">1 Day</option>
+<option value="5">5 Days</option>
+<option value="10">10 Days</option>
+</select>
+
+<br><br>
+
+<button onclick="goToInputs()">Next</button>
+
+</div>
+
+
+<!-- PAGE 2 INPUTS -->
+<div id="page2" class="panel hidden">
+
+<h2 id="methodTitle"></h2>
+
+<label>Initial Portfolio Value</label><br>
+<input type="number" id="portfolio" value="100">
+
+<br>
+
+<label>Daily Mean Return</label><br>
+<input type="number" step="0.0001" id="mean" value="0.0005">
+
+<br>
+
+<label>Daily Volatility</label><br>
+<input type="number" step="0.0001" id="vol" value="0.02">
+
+<br>
+
+<label>Confidence Level</label><br>
+<select id="conf">
+<option value="0.95">95%</option>
+<option value="0.99">99%</option>
+</select>
+
+<!-- MONTE CARLO INPUTS -->
+<div id="mcInputs">
+
+<br>
+
+<label>Monte Carlo Paths</label><br>
+<input type="number" id="paths" value="1000">
+
+</div>
+
+<!-- HISTORICAL INPUTS -->
+<div id="histInputs">
+
+<br>
+
+<label>Paste Historical Returns (comma separated)</label><br>
+<textarea id="returns">0.01,-0.02,0.005,-0.01,0.02,-0.015</textarea>
+
+<br><br>
+
+<label>Or Upload CSV File</label><br>
+<input type="file" id="csvFile" accept=".csv">
+
+</div>
+
+<br>
+
+<button onclick="runAnalysis()">Run Analysis</button>
+<button onclick="goBack()">Back</button>
+
+<p id="varResult"></p>
+
+<canvas id="histChart"></canvas>
+
+<h3 id="pathsTitle" class="hidden">Monte Carlo Portfolio Paths</h3>
+<canvas id="pathsChart"></canvas>
+
+</div>
+
+<script>
+
+let histChart
+let pathsChart
+
+function goToInputs(){
+
+let method=document.getElementById('method').value
+
+document.getElementById('page1').classList.add('hidden')
+document.getElementById('page2').classList.remove('hidden')
+
+document.getElementById('methodTitle').innerText=method.toUpperCase()+" VaR Analysis"
+
+// hide all
+
+document.getElementById('mcInputs').style.display='none'
+document.getElementById('histInputs').style.display='none'
+
+if(method==='montecarlo'){
+document.getElementById('mcInputs').style.display='block'
+}
+
+if(method==='historical'){
+document.getElementById('histInputs').style.display='block'
+}
+
+}
+
+function goBack(){
+
+if(histChart) histChart.destroy()
+if(pathsChart) pathsChart.destroy()
+
+document.getElementById('page2').classList.add('hidden')
+document.getElementById('page1').classList.remove('hidden')
+
+}
+
+function randomNormal(){
+let u=Math.random()
+let v=Math.random()
+return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)
+}
+
+function normalPDF(x,mean,sd){
+return (1/(sd*Math.sqrt(2*Math.PI)))*Math.exp(-0.5*Math.pow((x-mean)/sd,2))
+}
+
+async function loadCSVReturns(){
+
+let fileInput=document.getElementById('csvFile')
+
+if(fileInput.files.length===0){
+return null
+}
+
+let file=fileInput.files[0]
+let text=await file.text()
+
+let rows=text.split(/\r?\n/)
+let values=[]
+
+rows.forEach(r=>{
+let parts=r.split(',')
+parts.forEach(v=>{
+let num=parseFloat(v)
+if(!isNaN(num)) values.push(num)
+})
+})
+
+return values
+
+}
+
+async function runAnalysis(){
+
+let method=document.getElementById('method').value
+let horizon=parseInt(document.getElementById('horizon').value)
+let S0=parseFloat(document.getElementById('portfolio').value)
+let mu=parseFloat(document.getElementById('mean').value)
+let sigma=parseFloat(document.getElementById('vol').value)
+let conf=parseFloat(document.getElementById('conf').value)
+let sims=parseInt(document.getElementById('paths').value)
+
+let pnl=[]
+let paths=[]
+
+/* MONTE CARLO */
+
+if(method==='montecarlo'){
+
+for(let i=0;i<sims;i++){
+
+let value=S0
+let path=[value]
+
+for(let d=0;d<horizon;d++){
+let r=mu+sigma*randomNormal()
+value=value*(1+r)
+path.push(value)
+}
+
+pnl.push(value-S0)
+paths.push(path)
+
+}
+
+let datasets=paths.map(p=>({data:p,borderWidth:1,pointRadius:0}))
+
+if(pathsChart) pathsChart.destroy()
+
+document.getElementById('pathsTitle').classList.remove('hidden')
+
+pathsChart=new Chart(document.getElementById('pathsChart'),{
+ type:'line',
+ data:{labels:Array.from({length:horizon+1},(_,i)=>i),datasets:datasets},
+ options:{plugins:{legend:{display:false}},scales:{x:{title:{display:true,text:'Day'}},y:{title:{display:true,text:'Portfolio Value'}}}}
+})
+
+}
+
+/* HISTORICAL */
+
+if(method==='historical'){
+
+let returns=await loadCSVReturns()
+
+if(!returns){
+returns=document.getElementById('returns').value.split(',').map(Number)
+}
+
+for(let i=0;i<returns.length-horizon;i++){
+
+let cumulative=1
+
+for(let h=0;h<horizon;h++){
+cumulative*=1+returns[i+h]
+}
+
+let value=S0*cumulative
+pnl.push(value-S0)
+
+}
+
+if(pathsChart) pathsChart.destroy()
+document.getElementById('pathsTitle').classList.add('hidden')
+
+}
+
+/* DELTA NORMAL */
+
+if(method==='delta'){
+
+let meanPNL=S0*(mu*horizon)
+let sdPNL=S0*(sigma*Math.sqrt(horizon))
+
+let xs=[]
+let ys=[]
+
+for(let x=meanPNL-4*sdPNL;x<=meanPNL+4*sdPNL;x+=(8*sdPNL)/200){
+xs.push(x)
+ys.push(normalPDF(x,meanPNL,sdPNL))
+}
+
+let z=(conf==0.95)?-1.645:-2.33
+let varLevel=meanPNL+z*sdPNL
+let VaR=-varLevel
+
+let density=xs.map((x,i)=>({x:x,y:ys[i]}))
+
+if(histChart) histChart.destroy()
+
+histChart=new Chart(document.getElementById('histChart'),{
+ type:'line',
+ data:{datasets:[{data:density,parsing:false,pointRadius:0,borderWidth:2}]},
+ options:{plugins:{legend:{display:false},annotation:{annotations:{varLine:{type:'line',xMin:varLevel,xMax:varLevel,borderColor:'red',borderWidth:3}}}},scales:{x:{type:'linear',title:{display:true,text:'Profit / Loss'}},y:{title:{display:true,text:'Density'}}}}
+})
+
+
+document.getElementById('varResult').innerText=`${horizon}-Day VaR (${conf*100}%): ${VaR.toFixed(2)}`
+
+return
+
+}
+
+let sorted=[...pnl].sort((a,b)=>a-b)
+let index=Math.floor((1-conf)*sorted.length)
+let varLevel=sorted[index]
+let VaR=-varLevel
+
+let bins=40
+let min=Math.min(...pnl)
+let max=Math.max(...pnl)
+let width=(max-min)/bins
+
+let histData=[]
+
+for(let i=0;i<bins;i++){
+let lower=min+i*width
+let upper=lower+width
+let count=pnl.filter(v=>v>=lower && v<upper).length
+histData.push({x:lower+width/2,y:count})
+}
+
+if(histChart) histChart.destroy()
+
+histChart=new Chart(document.getElementById('histChart'),{
+ type:'bar',
+ data:{datasets:[{data:histData,parsing:false}]},
+ options:{plugins:{legend:{display:false},annotation:{annotations:{varLine:{type:'line',xMin:varLevel,xMax:varLevel,borderColor:'red',borderWidth:3}}}},scales:{x:{type:'linear',title:{display:true,text:'Profit / Loss'}},y:{title:{display:true,text:'Frequency'}}}}
+})
+
+
+document.getElementById('varResult').innerText=`${horizon}-Day VaR (${conf*100}%): ${VaR.toFixed(2)}`
+
+}
+
+</script>
+
+</body>
+</html>
